@@ -1,0 +1,21 @@
+# Your own settings, looks and pictures
+/config/
+
+# The vendor's software and anything extracted from it: copyrighted, never commit
+/vendor-backup/
+/re/
+*.asm
+*.exe
+*.dll
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Windows, secrets, scratch
+*.lnk
+.env
+*.log
+*.tmp

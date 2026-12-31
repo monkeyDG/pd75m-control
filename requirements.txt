@@ -1,0 +1,6 @@
+# Python 3.12 to 3.15 on Windows. These are the versions the app is developed with.
+PySide6_Essentials==6.12.1
+hidapi==0.16.0
+numpy==2.6.0
+pillow==13.0.0
+SoundCard==0.4.6
