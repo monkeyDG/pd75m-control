@@ -13,14 +13,14 @@ from pathlib import Path
 os.environ["QSG_RENDER_LOOP"] = "basic"
 
 from PySide6.QtCore import Property, QObject, QPointF, QRectF, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QAction, QColor, QFont, QFontMetricsF, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QAction, QColor, QFont, QFontMetricsF, QGuiApplication, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
 from PySide6.QtQuick import QQuickPaintedItem
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import actions, config, effects, guard, macros, screen
+from . import actions, config, effects, games, guard, live, macros, screen
 from .layout import KEYS
 from .device import Interlock, claim_writer
 from .service import Service, stored_jobs
@@ -29,6 +29,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # Built-in patterns that one of our own effects resembles closely enough to preview.
 PREVIEW = {1: "static", 4: "starlight", 7: "breathing", 11: "wave", 16: "wave"}
 RUN_KEY, RUN_NAME = r"Software\Microsoft\Windows\CurrentVersion\Run", "PD75M Control"
+
+# Losing one of these is worth a warning color: Esc, Enter, Space, Backspace, Fn.
+FN = 0xAF
+VITAL = {0x29, 0x28, 0x2C, 0x2A, FN}
 
 # Physical cap positions, measured from the vendor's picture of the keyboard.
 _ROWS = sorted({k.y for k in KEYS})
@@ -73,7 +77,7 @@ class BoardItem(QQuickPaintedItem):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._chosen, self._actions, self._layer = [], False, "base"
+        self._chosen, self._drop, self._actions, self._layer = [], 0, False, "base"
         self._size, self._words = None, None
         if BoardItem.source:
             BoardItem.source.ticked.connect(self._tick)
@@ -94,6 +98,7 @@ class BoardItem(QQuickPaintedItem):
             self.update()
 
     chosen = Property("QVariantList", lambda s: s._chosen, lambda s, v: s._set("_chosen", [int(x) for x in v]))
+    drop = Property(int, lambda s: s._drop, lambda s, v: s._set("_drop", v))
     actions = Property(bool, lambda s: s._actions, lambda s, v: s._set("_actions", v))
     layerName = Property(str, lambda s: s._layer, lambda s, v: s._set("_layer", v))
 
@@ -252,6 +257,9 @@ class BoardItem(QQuickPaintedItem):
             p.drawRoundedRect(r.adjusted(2, 2, -2, -2), 2.5 * u, 2.5 * u)
             p.setPen(QPen(self.LIGHT, 2))
             p.drawRoundedRect(r, 3.5 * u, 3.5 * u)
+        if self._drop:                          # where a dragged key would land
+            p.setPen(QPen(self.LIGHT, 3))
+            p.drawRoundedRect(self._rects[self._drop].adjusted(-1.5, -1.5, 1.5, 1.5), 4.5 * u, 4.5 * u)
         img = BoardItem.source.currentFrame()
         if img:
             p.drawImage(self._snap(*self.SCREEN).adjusted(3 * u, 3 * u, -3 * u, -3 * u), img)
@@ -283,10 +291,12 @@ class Backend(QObject):
     toast = Signal(str)
     _status = Signal(dict)
     _uploaded = Signal(object)
+    _live_changed = Signal()
 
     def __init__(self, cfg, service_cls=Service, meter=None, away=None):
         super().__init__()
-        self.cfg, self._undo, self._undo_at = cfg, [], 0.0
+        self.cfg, self._undo, self._redo, self._undo_at = cfg, [], [], 0.0
+        self._clip = None                       # ("light", spec) or ("action", action)
         self.service = service_cls(cfg, on_status=lambda **kw: self._status.emit(kw), meter=meter,
                                    away=away or (lambda c: False))
         self.meter = meter
@@ -302,6 +312,9 @@ class Backend(QObject):
         self._ticker = QTimer(self, interval=33)
         self._ticker.timeout.connect(self._tick)
         self._scenes, self._groups = self._make_scenes(), self._make_groups()
+        self._watcher = games.Watcher(lambda: self.cfg["games"], self.service.overlay.fire)
+        self._live = live.Listener(self._live_changed.emit)
+        self._live_changed.connect(self.changed)
         self._sync_meter()
         if cfg["screen"]["path"]:
             self._load(ROOT / cfg["screen"]["path"], quiet=True)
@@ -333,13 +346,16 @@ class Backend(QObject):
     def currentFrame(self):
         return self._images[self._i % len(self._images)] if self._images else None
 
-    def _edit(self, stored=False, undo=True, **parts):
-        """Replace top-level settings. Quick successive edits (dragging a slider) undo as one."""
+    def _snapshot(self):
+        return {k: copy.deepcopy(self.cfg[k]) for k in ("lighting", "builtin", "actions", "scenes")}
+
+    def _edit(self, stored=False, undo=True, step=False, **parts):
+        """Replace top-level settings. Quick successive edits (dragging a slider) undo as one; a step always undoes alone."""
         now = time.monotonic()
         if undo:
-            if now - self._undo_at > 0.8:
-                self._undo = self._undo[-49:] + [{k: copy.deepcopy(self.cfg[k]) for k in ("lighting", "builtin", "actions", "scenes")}]
-            self._undo_at = now
+            if step or now - self._undo_at > 0.8:
+                self._undo = self._undo[-49:] + [self._snapshot()]
+            self._undo_at, self._redo = 0.0 if step else now, []
         for k, v in parts.items():
             self.cfg[k] = v
         self._sync_meter()
@@ -450,6 +466,15 @@ class Backend(QObject):
                         "rainbow": rnd or e == "wave", "off": e == "off", "hids": hids})
         return out
 
+    @Slot(int, result="QVariantList")
+    def alike(self, hid):
+        """Every key with the same lighting as this one."""
+        return next(g["hids"] for g in self._groups if hid in g["hids"])
+
+    @Slot(int, result="QVariantList")
+    def rowOf(self, hid):
+        return [k.hid for k in KEYS if CAPS[k.hid].y() == CAPS[hid].y()]
+
     @Slot(int, result="QVariantMap")
     def specOf(self, hid):
         s = self.cfg["lighting"]["keys"][str(hid)]
@@ -521,7 +546,7 @@ class Backend(QObject):
     @Slot(int)
     def useScene(self, i):
         s = self.cfg["scenes"][i]
-        self._edit(stored=True, lighting={**self.cfg["lighting"], "source": "live", "speed": s["speed"],
+        self._edit(stored=True, step=True, lighting={**self.cfg["lighting"], "source": "live", "speed": s["speed"],
                                           "keys": copy.deepcopy(s["keys"])})
 
     @Slot(str)
@@ -530,29 +555,47 @@ class Backend(QObject):
         if name:
             light = self.cfg["lighting"]
             new = {"name": name, "speed": light["speed"], "keys": copy.deepcopy(light["keys"])}
-            self._edit(scenes=[s for s in self.cfg["scenes"] if s["name"] != name] + [new])
+            self._edit(step=True, scenes=[s for s in self.cfg["scenes"] if s["name"] != name] + [new])
 
     @Slot(int)
     def deleteScene(self, i):
-        self._edit(scenes=[s for n, s in enumerate(self.cfg["scenes"]) if n != i])
+        self._edit(step=True, scenes=[s for n, s in enumerate(self.cfg["scenes"]) if n != i])
 
     @Slot()
     def undo(self):
-        if self._undo:
+        self._step_back(self._undo, self._redo)
+
+    @Slot()
+    def redo(self):
+        self._step_back(self._redo, self._undo)
+
+    def _step_back(self, source, other):
+        if source:
+            other.append(self._snapshot())
             self._undo_at = 0.0
-            self._edit(stored=True, undo=False, **self._undo.pop())
+            self._edit(stored=True, undo=False, **source.pop())
 
     @Property(bool, notify=changed)
     def canUndo(self):
         return bool(self._undo)
 
     # ---- keys ----
-    @Property("QVariantMap", constant=True)
-    def choices(self):
-        return {"keys": [{"hid": h, "name": actions.key_name(h)} for h in actions.TARGETS],
-                "shortcuts": [{"mods": m, "hid": h, "name": n} for m, h, n in actions.SHORTCUTS],
-                "media": [{"code": c, "name": n} for c, n in actions.MEDIA.items()],
-                "mouse": [{"code": list(c), "name": n} for c, n in actions.MOUSE.items()]}
+    @Slot(str, result="QVariantList")
+    def findActions(self, text):
+        """Everything a key can do, best match first: the exact name, then names that start with the text, then the rest."""
+        text = text.strip().lower()
+        found = [("Off", "", {"type": "off"})]
+        found += [(actions.key_name(h), "Key", {"type": "key", "hid": h, "mods": 0}) for h in actions.TARGETS]
+        found += [(n, "Shortcut", {"type": "key", "hid": h, "mods": m}) for m, h, n in actions.SHORTCUTS]
+        found += [(n, "Media", {"type": "media", "code": c}) for c, n in actions.MEDIA.items()]
+        found += [(n, "Mouse", {"type": "mouse", "code": list(c)}) for c, n in actions.MOUSE.items()]
+
+        def rank(name, group):
+            name = name.lower()
+            return (0 if name == text else 1 if name.startswith(text) else 2 if text in name
+                    else 3 if group.lower().startswith(text) else None)
+        ranked = [(rank(n, g), {"name": n, "group": g, "action": a}) for n, g, a in found]
+        return [c for r, c in sorted((x for x in ranked if x[0] is not None), key=lambda x: x[0])] if text else [c for _, c in ranked]
 
     @Slot(int, result=int)
     def hidFromScan(self, scan):
@@ -562,41 +605,126 @@ class Backend(QObject):
     def macrosReady(self):
         return "macros" not in guard.UNTESTED
 
-    @Slot(str, int, result=str)
-    def kindOf(self, layer, hid):
-        a = self.cfg["actions"][layer].get(str(hid), {"type": "key"})
-        return "shortcuts" if a["type"] == "key" and a.get("mods") else a["type"]
-
     @Slot(int, result=str)
     def keyName(self, hid):
         return actions.key_name(hid)
 
-    @Slot(str, int, "QVariantMap", bool)
-    def setAction(self, layer, hid, a, swap):
+    @Slot(str, "QVariantList", "QVariantMap", bool)
+    def setActions(self, layer, hids, a, swap):
+        """The same action for one or more keys. With swap, a single key trades places with the key it now types."""
         if a["type"] == "macro":
             a = {"type": "macro", "mode": int(a["mode"]), "loops": int(a.get("loops", 2)), "events": macros.clean(a["events"])}
             if not a["events"]:
                 return
             try:
-                macros.table(actions.macro_list({"actions": {**self.cfg["actions"], "new": {}, layer: {
-                    **self.cfg["actions"][layer], str(hid): a}}}))
+                macros.table(actions.macro_list({"actions": {**self.cfg["actions"], layer: {
+                    **self.cfg["actions"][layer], **{str(int(h)): a for h in hids}}}}))
             except ValueError as e:
                 self.toast.emit(str(e).capitalize())
                 return
         else:
             a = {k: ([int(x) for x in v] if isinstance(v, list) else int(v) if k != "type" else v) for k, v in a.items()}
-        actions.record(a)                       # raises before anything is saved if it is not a known action
-        acts = dict(self.cfg["actions"][layer])
-        acts[str(hid)] = a
-        if swap and a["type"] == "key" and not a.get("mods") and a["hid"] in CAPS and 4 <= hid <= 0xA4:
-            acts[str(a["hid"])] = {"type": "key", "hid": hid, "mods": 0}
-        acts = {h: x for h, x in acts.items() if not actions.is_default(int(h), x, layer)}
-        self._edit(stored=True, actions={**self.cfg["actions"], layer: acts})
+        new = {h: a for h in self._spare_fn(hids)}
+        if swap and len(new) == 1 and a["type"] == "key" and not a.get("mods") and a["hid"] in CAPS:
+            hid = next(iter(new))
+            if 4 <= hid <= 0xA4:
+                new[a["hid"]] = {"type": "key", "hid": hid, "mods": 0}
+        self._store(layer, new)
 
-    @Slot(str, int)
-    def resetKey(self, layer, hid):
-        acts = {h: a for h, a in self.cfg["actions"][layer].items() if h != str(hid)}
-        self._edit(stored=True, actions={**self.cfg["actions"], layer: acts})
+    @staticmethod
+    def _spare_fn(hids):
+        """A bulk edit leaves the Fn key alone: without it the whole Fn layer would be out of reach."""
+        hids = [int(h) for h in hids]
+        return [h for h in hids if h != FN] if len(hids) > 1 else hids
+
+    def _store(self, layer, new):
+        """{hid: action, or None for the factory function}, as one undo step and one save. True if anything changed."""
+        acts = {**self.cfg["actions"][layer], **{str(h): copy.deepcopy(a) for h, a in new.items()}}
+        acts = {h: a for h, a in acts.items() if a and not actions.is_default(int(h), a, layer)}
+        for a in acts.values():
+            actions.record(a)                   # raises before anything is saved if it is not a known action
+        if acts == self.cfg["actions"][layer]:
+            return False
+        self._edit(stored=True, step=True, actions={**self.cfg["actions"], layer: acts})
+        return True
+
+    @Slot(str, "QVariantList")
+    def resetKeys(self, layer, hids):
+        self._store(layer, {int(h): None for h in hids})
+
+    @Property("QVariantMap", notify=changed)
+    def lost(self):
+        """Keys that nothing on the board does anymore. Often on purpose (Caps), so this only informs."""
+        base, fn = self.cfg["actions"]["base"], self.cfg["actions"]["fn"]
+        acts = list(base.values()) + ([] if str(FN) in base else list(fn.values()))
+        typed = {a["hid"] for a in acts if a["type"] == "key" and not a.get("mods")}
+        kept = {actions.key_name(k.hid) for k in KEYS if str(k.hid) not in base}      # the other Shift or Alt still works
+        hids = sorted((int(h) for h in base if int(h) not in typed and actions.key_name(int(h)) not in kept), key=lambda h: h not in VITAL)
+        names = list(dict.fromkeys(actions.key_name(h) for h in hids))
+        if len(names) > 4:
+            names = names[:3] + [f"{len(names) - 3} others"]
+        text = " or ".join(filter(None, (", ".join(names[:-1]), *names[-1:])))
+        return {"text": f"No key works as {text} anymore." if names else "", "vital": any(h in VITAL for h in hids)}
+
+    # ---- copy, paste, swap ----
+    def _action(self, layer, hid):
+        """What a key does now, or None if that cannot be put on another key."""
+        a = self.cfg["actions"][layer].get(str(hid))
+        if a or layer == "fn":                  # what an unchanged key does with Fn is known only to the keyboard
+            return copy.deepcopy(a)
+        return {"type": "key", "hid": hid, "mods": 0} if 4 <= hid <= 0xA4 else None
+
+    @Slot(str, "QVariantList")
+    def copyKeys(self, layer, hids):
+        """layer: "light", "base" or "fn"."""
+        hids = [int(h) for h in hids]
+        if not hids:
+            return
+        if layer == "light":
+            found = [{"colorful": False, **self.cfg["lighting"]["keys"][str(h)]} for h in hids]
+        else:
+            found = [self._action(layer, h) for h in hids]
+        name = actions.key_name(hids[0]) if len(hids) == 1 else f"{len(hids)} keys"
+        if any(x != found[0] for x in found):
+            self.toast.emit("Those keys differ. Select one to copy.")
+        elif not found[0]:
+            self.toast.emit(f"{name}: nothing to copy")
+        else:
+            self._clip = ("light" if layer == "light" else "action"), copy.deepcopy(found[0])
+            self.toast.emit(f"Copied lighting of {name}" if layer == "light" else f"Copied {actions.describe(found[0])}")
+            self.changed.emit()
+
+    @Property(str, notify=changed)
+    def clipKind(self):
+        return self._clip[0] if self._clip else ""
+
+    @Slot(str, "QVariantList")
+    def pasteKeys(self, layer, hids):
+        kind = "light" if layer == "light" else "action"
+        if not hids:
+            return
+        if not self._clip:
+            self.toast.emit("Nothing copied yet")
+        elif self._clip[0] != kind:
+            self.toast.emit("A copied action goes on the Keys page" if kind == "light" else "Copied lighting goes on the Lighting page")
+        elif kind == "action":
+            self._store(layer, {h: self._clip[1] for h in self._spare_fn(hids)})
+        else:
+            light = self.cfg["lighting"]
+            keys = {**light["keys"], **{str(int(h)): copy.deepcopy(self._clip[1]) for h in hids}}
+            if keys != light["keys"]:
+                self._edit(stored=self.cfg["wireless"] == "picture", step=True, lighting={**light, "keys": keys})
+
+    @Slot(str, int, int, bool)
+    def dropKey(self, layer, source, target, duplicate):
+        """One key dragged onto another: they trade places, or the action is copied."""
+        a, b = self._action(layer, source), self._action(layer, target)
+        if layer == "fn" and not a and (duplicate or not b):
+            self.toast.emit(f"Fn + {actions.key_name(source)} is not changed yet")
+        elif layer == "base" and (not a or not b and not duplicate):
+            self.toast.emit(f"{actions.key_name(target if a else source)} cannot move to another key")
+        elif self._store(layer, {target: a} if duplicate else {source: b, target: a}):
+            self.toast.emit(f"Copied to {actions.key_name(target)}" if duplicate else f"Swapped {actions.key_name(source)} and {actions.key_name(target)}")
 
     # ---- screen ----
     @Property("QVariantMap", notify=screenChanged)
@@ -678,6 +806,57 @@ class Backend(QObject):
         elif name == "autostart":
             set_autostart(bool(value))
             self.changed.emit()
+
+    # ---- games ----
+    def syncGames(self):
+        g = self.cfg["games"]
+        self._watcher.start() if g["apex"] else self._watcher.stop()
+        self._live.start() if g["live_test"] else self._live.stop()
+
+    def stopGames(self):
+        self._watcher.stop()
+        self._live.stop()
+
+    @Property("QVariantMap", notify=changed)
+    def games(self):
+        got = self._live.total
+        useful = {k.lower() for k in got} & live.USEFUL
+        if self._live.error:
+            state = "Cannot listen: " + self._live.error
+        elif useful:
+            state = "It works: Apex sends health or ultimate events."
+        elif self._live.connected:
+            state = "Apex is connected. No health or ultimate events yet."
+        elif got:
+            state = "Apex connected earlier, without health or ultimate events."
+        else:
+            state = "Waiting for Apex to connect."
+        return {**self.cfg["games"], "state": state, "launch": live.LAUNCH}
+
+    @Property("QVariantMap", constant=True)
+    def gameKeys(self):
+        return {e: [{"id": n, "name": n or "Off"} for n in games.key_names(e)] for e in games.EVENTS}
+
+    @Slot(str, "QVariant")
+    def setGame(self, name, value):
+        if name in ("apex", "live_test"):
+            value = bool(value)
+        elif name not in games.EVENTS or value not in games.key_names(name):
+            return
+        self._edit(undo=False, games={**self.cfg["games"], name: value})
+        self.syncGames()
+
+    @Slot(str)
+    def tryGame(self, event):
+        """Shows the effect on the keyboard and in the preview."""
+        if event in games.EVENTS:
+            name = self.cfg["games"][event]
+            self.service.overlay.fire(event, games.CENTER.get(games.HID.get(name), games.MOUSE_SIDE), force=True)
+
+    @Slot()
+    def copyLaunch(self):
+        QGuiApplication.clipboard().setText(live.LAUNCH)
+        self.toast.emit("Launch options copied")
 
     @Slot()
     def resend(self):
@@ -824,6 +1003,8 @@ def main():
     tray.activated.connect(lambda r: show() if r != QSystemTrayIcon.Context else None)
     tray.show()
     backend.service.start()
+    backend.syncGames()
+    qt.aboutToQuit.connect(backend.stopGames)
     if "--tray" not in sys.argv:
         show()
     return qt.exec()

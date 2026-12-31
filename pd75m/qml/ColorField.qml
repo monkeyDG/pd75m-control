@@ -15,7 +15,16 @@ T.AbstractButton {
     opacity: enabled ? 1 : .45
     hoverEnabled: true
     Accessible.name: "Color " + named
-    onClicked: { sheet.load(); sheet.open() }
+    onClicked: { sheet.gather(); sheet.load(); sheet.open() }
+    component Swatch: Rectangle {
+        id: w
+        property string shade
+        property bool on
+        signal clicked()
+        width: 22; height: 22; radius: 2; color: shade
+        Rectangle { anchors.fill: parent; anchors.margins: -3; radius: 5; color: "transparent"; border.width: 2; border.color: Theme.accent; visible: w.on }
+        MouseArea { anchors.fill: parent; onClicked: w.clicked() }
+    }
     background: Rectangle {
         radius: Theme.radius; color: c.hovered || sheet.visible ? Theme.raised : "transparent"
         border.width: c.visualFocus ? 2 : 1; border.color: c.visualFocus || sheet.visible ? Theme.accent : Theme.outline
@@ -26,6 +35,12 @@ T.AbstractButton {
     }
     Sheet {
         id: sheet
+        property var used: []           // the mix's own colors, listed once so they hold still while a color is dragged
+        function gather() {
+            used = app.groups.filter(g => !g.rainbow && !g.off).map(g => g.color)
+                .filter((x, i, all) => all.indexOf(x) === i && !c.presets.some(p => Qt.colorEqual(p[1], x))).slice(0, 8)
+        }
+        focus: true
         property real h: 0; property real s: 1; property real v: 1
         function load() { h = Math.max(0, c.value.hsvHue); s = c.value.hsvSaturation; v = c.value.hsvValue }
         function send() { c.picked(Qt.hsva(h, s, v, 1).toString()) }
@@ -38,11 +53,28 @@ T.AbstractButton {
                 spacing: 8
                 Repeater {
                     model: c.presets
-                    Rectangle {
+                    Swatch {
                         required property var modelData
-                        width: 22; height: 22; radius: 2; color: modelData[1]
-                        Rectangle { anchors.fill: parent; anchors.margins: -3; radius: 5; color: "transparent"; border.width: 2; border.color: Theme.accent; visible: !c.random && Qt.colorEqual(c.value, parent.modelData[1]) }
-                        MouseArea { anchors.fill: parent; onClicked: { c.picked(parent.modelData[1]); Qt.callLater(sheet.load) } }
+                        shade: modelData[1]
+                        on: !c.random && Qt.colorEqual(c.value, shade)
+                        onClicked: { c.picked(shade); Qt.callLater(sheet.load) }
+                    }
+                }
+            }
+            Column {
+                visible: sheet.used.length > 0
+                spacing: 4
+                Txt { kind: "caption"; text: "In use" }
+                Row {
+                    spacing: 8
+                    Repeater {
+                        model: sheet.used
+                        Swatch {
+                            required property string modelData
+                            shade: modelData
+                            on: !c.random && Qt.colorEqual(c.value, shade)
+                            onClicked: { c.picked(shade); Qt.callLater(sheet.load) }
+                        }
                     }
                 }
             }

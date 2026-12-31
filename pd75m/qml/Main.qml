@@ -18,7 +18,12 @@ ApplicationWindow {
     Component.onCompleted: Theme.backdrop = page
     Shortcut { sequences: [StandardKey.Undo]; onActivated: app.undo() }
     Shortcut { sequences: [StandardKey.SelectAll]; enabled: win.tab === 0 && app.lighting.source === "live"; onActivated: win.board.select(app.keys.map(k => k.hid)) }
-    Shortcut { sequence: "Esc"; onActivated: win.board.select([]) }
+    readonly property bool editing: board.picked.length > 0 && (tab === 1 || tab === 0 && app.lighting.source === "live")
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; onActivated: app.redo() }
+    Shortcut { sequences: [StandardKey.Copy]; enabled: win.editing; onActivated: app.copyKeys(win.board.target, win.board.picked) }
+    Shortcut { sequences: [StandardKey.Paste]; enabled: win.editing; onActivated: app.pasteKeys(win.board.target, win.board.picked) }
+    Shortcut { sequence: "Delete"; enabled: win.editing && win.tab === 1; onActivated: app.resetKeys(win.board.target, win.board.picked) }
+    Shortcut { sequence: "Esc"; onActivated: win.board.cancel() }
 
     Item {
         id: page
@@ -48,6 +53,7 @@ ApplicationWindow {
                 LightingPage { id: lightingPage }
                 KeysPage { id: keysPage }
                 ScreenPage {}
+                GamesPage {}
                 SettingsPage {}
             }
         }
@@ -59,7 +65,7 @@ ApplicationWindow {
             x: 8; y: 8; width: 192; spacing: 2
             Txt { text: "PD75M"; height: 48; leftPadding: 12; font.weight: 600 }
             Repeater {
-                model: ["Lighting", "Keys", "Screen", "Settings"]
+                model: ["Lighting", "Keys", "Screen", "Games", "Settings"]
                 T.AbstractButton {
                     id: nav
                     required property string modelData

@@ -48,6 +48,7 @@ ColumnLayout {
         Layout.topMargin: 24
         enabled: page.live
         onEdited: page.sync()
+        onMenuWanted: (k, x, y) => menu.show(k, x, y)
     }
     RowLayout {
         Layout.fillWidth: true
@@ -62,7 +63,7 @@ ColumnLayout {
                 Layout.fillWidth: true; Layout.preferredHeight: 24; Layout.maximumHeight: 24
                 spacing: 16
                 Txt { kind: "headline"; text: !page.live ? "Effect" : page.any ? page.title() : "Keys" }
-                Txt { kind: "caption"; visible: page.live && !page.any; text: "Click or drag across keys to change them"; Layout.topMargin: 4 }
+                Txt { kind: "caption"; visible: page.live && !page.any; text: "Click or drag across keys. Right-click for more."; Layout.topMargin: 4 }
                 Btn { kind: "link"; text: "Clear"; visible: page.any; onClicked: board.select([]) }
                 Item { Layout.fillWidth: true }
             }
@@ -167,8 +168,19 @@ ColumnLayout {
     }
     Item { Layout.fillHeight: true }
 
+    KeyMenu {
+        id: menu
+        parent: board
+        KeyMenu.Entry { text: "Copy lighting"; shortcut: "Ctrl+C"; onTriggered: app.copyKeys("light", board.picked) }
+        KeyMenu.Entry { text: "Paste lighting"; shortcut: "Ctrl+V"; enabled: app.clipKind === "light"; onTriggered: app.pasteKeys("light", board.picked) }
+        KeyMenu.Line {}
+        KeyMenu.Entry { text: "Select matching keys"; shortcut: "Double-click"; onTriggered: board.select(app.alike(menu.key)) }
+        KeyMenu.Entry { text: "Select row"; onTriggered: board.select(app.rowOf(menu.key)) }
+    }
+
     Sheet {
         id: name
+        focus: true
         function show() { field.text = ""; open(); field.forceActiveFocus() }
         parent: save
         x: save.width - width; y: save.height + 4; margins: 8

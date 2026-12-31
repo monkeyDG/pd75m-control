@@ -6,13 +6,18 @@ ColumnLayout {
     id: page
     property alias board: board
     readonly property int hid: board.picked.length ? board.picked[0] : 0
+    readonly property bool several: board.picked.length > 1
     readonly property var changes: app.remapped[board.keyLayer] || {}
-    readonly property var current: hid ? changes[hid] : undefined
-    property string kind: "key"
+    readonly property var current: board.picked.every(h => changes[h] === changes[hid]) ? changes[hid] : ""      // "" = they differ
     property bool listening: false
     spacing: 0
-    onHidChanged: { listening = false; kind = hid ? app.kindOf(board.keyLayer, hid) : "key" }
-    function assign(a) { listening = false; app.setAction(board.keyLayer, hid, a, swap.checked && swap.visible) }
+    onHidChanged: listening = false
+    function assign(a) { listening = false; app.setActions(board.keyLayer, board.picked, a, swap.checked && swap.visible) }
+    Connections {
+        target: board
+        function onMenuWanted(k, x, y) { menu.show(k, x, y) }
+        function onOpened() { does.show() }
+    }
 
     RowLayout {
         Layout.fillWidth: true
@@ -25,7 +30,7 @@ ColumnLayout {
         value: board.keyLayer
         onPicked: (id) => { board.select([]); board.keyLayer = id }
     }
-    Board { id: board; Layout.fillWidth: true; Layout.topMargin: 24; showActions: true }
+    Board { id: board; Layout.fillWidth: true; Layout.topMargin: 24; showActions: true; Keys.onReturnPressed: if (page.hid) does.show() }
 
     ColumnLayout {
         visible: !page.hid
@@ -34,7 +39,7 @@ ColumnLayout {
         RowLayout {
             spacing: 16
             Txt { kind: "headline"; text: "Changed keys" }
-            Txt { kind: "caption"; text: "Click a key to change it. Saved on the keyboard."; Layout.topMargin: 4 }
+            Txt { kind: "caption"; text: "Click a key to change it, or drag it onto another to swap them"; Layout.topMargin: 4 }
         }
         Txt { visible: Object.keys(page.changes).length === 0; Layout.topMargin: 12; muted: true; text: "None" }
         Flow {
@@ -57,44 +62,28 @@ ColumnLayout {
         RowLayout {
             Layout.preferredHeight: 24; Layout.maximumHeight: 24
             spacing: 16
-            Txt { kind: "headline"; text: (board.keyLayer === "fn" ? "Fn + " : "") + app.keyName(page.hid) }
-            Txt { muted: true; visible: page.current !== undefined; text: "\u2192  " + (page.current || "") }
-            Btn { kind: "link"; text: "Reset"; visible: page.current !== undefined; onClicked: app.resetKey(board.keyLayer, page.hid) }
+            Txt { kind: "headline"; text: (board.keyLayer === "fn" ? "Fn + " : "") + (page.several ? board.picked.length + " keys" : app.keyName(page.hid)) }
+            Txt { muted: true; visible: !!page.current; text: "\u2192  " + page.current }
+            Btn { kind: "link"; text: "Reset"; visible: page.current !== undefined; onClicked: app.resetKeys(board.keyLayer, board.picked) }
         }
         RowLayout {
             spacing: 16
             Field {
-                label: "Action"
-                Select {
-                    Layout.preferredWidth: 184
-                    options: [{ id: "key", name: "Another key" }, { id: "shortcuts", name: "Shortcut" }, { id: "media", name: "Media" }, { id: "mouse", name: "Mouse" }, { id: "off", name: "Nothing" }]
-                    value: page.kind
-                    onPicked: (id) => { page.kind = id; if (id === "off") page.assign({ type: "off" }) }
-                }
-            }
-            Field {
-                visible: page.kind !== "off"
-                label: ({ key: "Key", shortcuts: "Shortcut", media: "Command", mouse: "Button" })[page.kind] || ""
-                Select {
-                    id: target
-                    readonly property var list: app.choices[page.kind === "key" ? "keys" : page.kind] || []
-                    Layout.preferredWidth: 184
-                    options: list.map(o => ({ id: o.name, name: o.name, data: o }))
-                    value: page.current
-                    placeholder: "Choose"
-                    onPicked: (id) => {
-                        var o = list.find(x => x.name === id)
-                        page.assign(page.kind === "key" ? { type: "key", hid: o.hid, mods: 0 } : page.kind === "shortcuts" ? { type: "key", hid: o.hid, mods: o.mods } : { type: page.kind, code: o.code })
-                    }
+                label: "Does"
+                ActionPicker {
+                    id: does
+                    value: page.current || ""
+                    placeholder: page.current === "" ? "Different actions" : "Unchanged"
+                    onPicked: (a) => page.assign(a)
                 }
             }
             Btn {
-                visible: page.kind === "key"
                 Layout.alignment: Qt.AlignBottom
                 text: page.listening ? "Press it now" : "Press a key"
                 onClicked: { page.listening = !page.listening; if (page.listening) forceActiveFocus() }
                 onActiveFocusChanged: if (!activeFocus) page.listening = false
                 Keys.priority: Keys.BeforeItem
+                Keys.onShortcutOverride: (e) => { if (page.listening) e.accepted = true }     // or Esc would never arrive
                 Keys.onPressed: (e) => {
                     if (!page.listening) return
                     e.accepted = true
@@ -103,7 +92,22 @@ ColumnLayout {
                 }
             }
         }
-        Check { id: swap; visible: page.kind === "key" && board.keyLayer === "base"; text: "Swap the two keys"; checked: true }
+        Check { id: swap; visible: !page.several && board.keyLayer === "base" && page.hid <= 0xA4; text: "Swap with the key I choose"; checked: true }
+    }
+    Txt {
+        visible: app.lost.text.length > 0
+        Layout.topMargin: 16
+        kind: "caption"; text: app.lost.text; color: app.lost.vital ? Theme.warning : Theme.textSecondary
     }
     Item { Layout.fillHeight: true }
+
+    KeyMenu {
+        id: menu
+        parent: board
+        KeyMenu.Entry { text: "Copy action"; shortcut: "Ctrl+C"; onTriggered: app.copyKeys(board.keyLayer, board.picked) }
+        KeyMenu.Entry { text: "Paste action"; shortcut: "Ctrl+V"; enabled: app.clipKind === "action"; onTriggered: app.pasteKeys(board.keyLayer, board.picked) }
+        KeyMenu.Line {}
+        KeyMenu.Entry { text: "Turn off"; onTriggered: page.assign({ type: "off" }) }
+        KeyMenu.Entry { text: "Reset"; shortcut: "Del"; enabled: page.current !== undefined; onTriggered: app.resetKeys(board.keyLayer, board.picked) }
+    }
 }

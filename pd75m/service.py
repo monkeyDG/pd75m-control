@@ -4,7 +4,7 @@ import hashlib
 import threading
 import time
 
-from . import actions, config, effects, guard, macros, packets as P
+from . import actions, config, effects, games, guard, macros, packets as P
 from .device import DeviceError, Interlock, JOURNAL, Keyboard, Later, find
 
 FPS = 30
@@ -61,6 +61,7 @@ class Service:
         self.cfg, self.on_status, self._open, self._find, self._save = cfg, on_status, opener, finder, save
         self.clock = effects.Clock(cfg["lighting"]["speed"])
         self.meter, self._away = meter, away
+        self.overlay = games.Overlay()
         self.journal, self._cleared, self._resend = journal, False, False
         self._stop, self._wake = threading.Event(), threading.Event()
         self._upload = None
@@ -192,7 +193,8 @@ class Service:
         """What the keys should look like right now (also drives the on-screen preview)."""
         light = self.cfg["lighting"]
         bands = self.meter.levels() if self.meter else None
-        return effects.frame(live_keys(self.cfg), self.clock.phase(light["speed"]), light["brightness"], bands)
+        colors = effects.frame(live_keys(self.cfg), self.clock.phase(light["speed"]), light["brightness"], bands)
+        return self.overlay.apply(colors, light["brightness"])
 
     def _dimmed(self, colors):
         self._dim += max(-0.06, min(0.06, (0.0 if self._is_away else 1.0) - self._dim))

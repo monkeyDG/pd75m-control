@@ -5,7 +5,7 @@ import os
 import threading
 from pathlib import Path
 
-from . import actions, effects, guard
+from . import actions, effects, games, guard
 from .layout import BY_HID, KEYS, WASD
 
 DIR = Path(__file__).resolve().parent.parent / "config"
@@ -39,6 +39,7 @@ def defaults():
         "screen": {"path": "", "fill": False, "speed": 1.0},
         "device": {"sleep": 2, "response": 2, "lock_win": False, "lock_alttab": False, "lock_altf4": False},
         "away": {"lock": True, "minutes": 0},
+        "games": {"apex": False, "ultimate": "Z", "tactical": "Q", "heal": "4 to 9", "live_test": False},
         "applied": {},                      # fingerprints of what the keyboard has already stored
     }
 
@@ -100,6 +101,7 @@ _FIELDS = {
     "screen": {"path": lambda v: isinstance(v, str), "fill": _flag, "speed": _num(.25, 3)},
     "device": {"sleep": _num(0, 3, True), "response": _num(1, 5, True), "lock_win": _flag, "lock_alttab": _flag, "lock_altf4": _flag},
     "away": {"lock": _flag, "minutes": _num(0, 600, True)},
+    "games": {"apex": _flag, "live_test": _flag, **{e: (lambda v, e=e: v in games.key_names(e)) for e in games.EVENTS}},
     "wireless": lambda v: v in ("keep", "picture", "builtin"),
     "scenes": lambda v: isinstance(v, list) and len(v) <= 100 and all(map(_scene, v)),
     "applied": lambda v: isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
