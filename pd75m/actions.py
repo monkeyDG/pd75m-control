@@ -29,7 +29,13 @@ def key_name(hid):
     return EXTRA.get(hid, f"Key {hid:02X}")
 
 
-TARGETS = [h for h in BY_HID if 4 <= h <= 0xA4] + list(EXTRA)
+MODIFIERS = range(0xE0, 0xE8)               # left Ctrl, Shift, Alt, Win, then the right ones
+TARGETS = [h for h in BY_HID if 4 <= h <= 0xA4] + [0xE0, 0xE1, 0xE2, 0xE3] + list(EXTRA)
+
+
+def movable(hid):
+    """Fn is handled inside the keyboard, so it is the one key that no other key can become."""
+    return 4 <= hid <= 0xA4 or hid in MODIFIERS
 
 
 def macro_list(cfg):
@@ -51,6 +57,8 @@ def record(a, numbers=()):
         return bytes([6, list(numbers).index(events) if numbers else 0, a["mode"],
                       min(255, max(1, a.get("loops", 2))) if a["mode"] == 1 else 0])
     if t == "key":
+        if a["hid"] in MODIFIERS:               # the vendor stores a lone modifier as a mask without a key
+            return key_record(0, a.get("mods", 0) | 1 << (a["hid"] - 0xE0))
         return key_record(a["hid"], a.get("mods", 0))
     if t == "off":
         return DISABLED

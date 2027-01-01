@@ -11,7 +11,6 @@ from ctypes import wintypes
 from .layout import KEYS, WASD
 
 CENTER = {k.hid: (k.x + k.w / 2, k.y + k.h / 2) for k in KEYS}
-NUMBERS = [0x1E + i for i in range(10)]             # 1 to 0
 BLUE, CYAN = (0, 70, 255), (0, 255, 255)
 TITLES = {"Apex Legends"}
 
@@ -23,7 +22,8 @@ HID.update({k.name: k.hid for k in KEYS if k.name in VK})
 HID.update({c: 0x1E + i for i, c in enumerate("1234567890")})
 HEALS = "4 to 9"
 # event: (what it looks like, color, seconds, pause before the same event may start again)
-EVENTS = {"ultimate": ("wave", BLUE, 1.2, 3.0), "tactical": ("ring", CYAN, 0.6, 1.0), "heal": ("fill", CYAN, 1.4, 1.5)}
+EVENTS = {"ultimate": ("wave", BLUE, 1.2, 3.0), "tactical": ("ring", CYAN, 0.6, 1.0), "heal": ("ripple", CYAN, 1.1, 1.5)}
+REACH = {"wave": (820, 260), "ripple": (400, 130), "ring": (210, 90)}     # how far it goes, how wide it is
 MOUSE_SIDE = (max(x for x, _ in CENTER.values()) + 40, sum(y for _, y in CENTER.values()) / len(CENTER))
 
 
@@ -44,11 +44,7 @@ def watched(games):
 def strength(kind, hid, start, t, length):
     """0..1: how much of the effect's color this key shows, t seconds after the start. Always rises and falls softly."""
     end = min(1.0, max(0.0, (length - t) / (0.35 * length)))
-    if kind == "fill":                                  # number row, left to right
-        if hid not in NUMBERS:
-            return 0.0
-        return end * min(1.0, max(0.0, t / (0.45 * length) * 10 - NUMBERS.index(hid)))
-    reach, width = (820, 260) if kind == "wave" else (210, 90)
+    reach, width = REACH[kind]
     d = ((CENTER[hid][0] - start[0]) ** 2 + (CENTER[hid][1] - start[1]) ** 2) ** 0.5
     behind = reach * min(1.0, t / (0.75 * length)) - d  # distance since the front passed this key
     if behind < 0 or d > reach:

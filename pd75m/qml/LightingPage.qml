@@ -62,9 +62,9 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true; Layout.preferredHeight: 24; Layout.maximumHeight: 24
                 spacing: 16
+                Btn { kind: "link"; text: "\u2190  Back"; visible: page.live && page.any; onClicked: board.select([]) }
                 Txt { kind: "headline"; text: !page.live ? "Effect" : page.any ? page.title() : "Keys" }
                 Txt { kind: "caption"; visible: page.live && !page.any; text: "Click or drag across keys. Right-click for more."; Layout.topMargin: 4 }
-                Btn { kind: "link"; text: "Clear"; visible: page.any; onClicked: board.select([]) }
                 Item { Layout.fillWidth: true }
             }
             ColumnLayout {

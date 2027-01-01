@@ -46,11 +46,14 @@ def test_effects_are_soft_and_end_with_the_normal_picture(event):
         assert sum((a > 0) != (b > 0) for a, b in zip(turns, turns[1:])) <= 1, hid
 
 
-def test_the_ultimate_reaches_every_other_key_and_the_ring_stays_small():
-    wave, ring, fill = (play(e, games.CENTER[games.HID["Z"]])[0] for e in ("ultimate", "tactical", "heal"))
+def test_the_ultimate_reaches_every_other_key_and_the_others_stay_smaller():
+    wave, ring = (play(e, games.CENTER[games.HID["Z"]])[0] for e in ("ultimate", "tactical"))
+    heal = play("heal", games.CENTER[games.HID["T"]])[0]
     touched = lambda fs: {h for f in fs for h in f if f[h] != BASE[h]}
     assert touched(wave) == set(BASE) - set(WASD)
-    assert 3 < len(touched(ring)) < 40 and touched(fill) == set(games.NUMBERS)
+    assert 3 < len(touched(ring)) < 40 < len(touched(heal)) < len(touched(wave))
+    seen = {h: next(i for i, f in enumerate(heal) if f[h] != BASE[h]) for h in touched(heal)}     # it starts at the key itself
+    assert min(seen, key=seen.get) == games.HID["T"] and seen[games.HID["5"]] < seen[games.HID["1"]]
 
 
 def test_hammering_a_key_never_strobes():

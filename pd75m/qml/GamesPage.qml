@@ -24,7 +24,7 @@ Flickable {
         Repeater {
             model: [{ id: "ultimate", name: "Ultimate", hint: "A blue wave from the key" },
                     { id: "tactical", name: "Tactical", hint: "A small cyan ring" },
-                    { id: "heal", name: "Healing", hint: "The number row fills with cyan" }]
+                    { id: "heal", name: "Healing", hint: "A cyan ripple from the key" }]
             Line {
                 required property var modelData
                 text: modelData.name; hint: modelData.hint

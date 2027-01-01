@@ -302,7 +302,7 @@ class Backend(QObject):
         self.meter = meter
         self.colors = self.service.frame()
         self._links, self._battery, self._message = [], None, ""
-        self._saving, self._progress, self._note = False, -1.0, ""
+        self._saving, self._progress, self._note, self._sending_since = False, -1.0, "", 0.0
         self._src, self._frames, self._delays, self._images = None, [], [], []
         self._i, self._next = 0, 0.0
         self._status.connect(self._on_status)
@@ -379,6 +379,7 @@ class Backend(QObject):
         self._links = s.get("links", self._links)
         if "progress" in s:
             self._progress = s["progress"]
+            self._sending_since = self._sending_since or time.monotonic()
         elif "battery" in s:
             self._battery = s["battery"]
         if s.get("saving"):
@@ -627,7 +628,7 @@ class Backend(QObject):
         new = {h: a for h in self._spare_fn(hids)}
         if swap and len(new) == 1 and a["type"] == "key" and not a.get("mods") and a["hid"] in CAPS:
             hid = next(iter(new))
-            if 4 <= hid <= 0xA4:
+            if actions.movable(hid):
                 new[a["hid"]] = {"type": "key", "hid": hid, "mods": 0}
         self._store(layer, new)
 
@@ -672,7 +673,7 @@ class Backend(QObject):
         a = self.cfg["actions"][layer].get(str(hid))
         if a or layer == "fn":                  # what an unchanged key does with Fn is known only to the keyboard
             return copy.deepcopy(a)
-        return {"type": "key", "hid": hid, "mods": 0} if 4 <= hid <= 0xA4 else None
+        return {"type": "key", "hid": hid, "mods": 0} if actions.movable(hid) else None
 
     @Slot(str, "QVariantList")
     def copyKeys(self, layer, hids):
@@ -755,6 +756,9 @@ class Backend(QObject):
 
     @Slot(QUrl)
     def openGif(self, url):
+        if self.service.uploading:
+            self.toast.emit("Wait until the GIF is sent")
+            return
         path = Path(url.toLocalFile())
         if self._load(path):
             try:
@@ -773,18 +777,30 @@ class Backend(QObject):
     @Slot()
     def uploadGif(self):
         if self._frames and not self.service.uploading:
-            self._progress, self._note = 0.0, "Uploading. Keep the cable in."
+            self._progress, self._note, self._sending_since = 0.0, "", 0.0
             self.service.upload(screen.build(self._frames, self._delays), self._uploaded.emit)
             self.screenChanged.emit()
+            self.statusChanged.emit()
 
     def _on_uploaded(self, err):
         self._progress = -1.0
-        self._note = f"Upload stopped: {err}" if err else "On your keyboard"
+        self._note = f"Sending stopped: {err}" if err else "Sent. It is on your keyboard now."
         self.screenChanged.emit()
+        self.statusChanged.emit()                   # or the page would stay on "Sending"
 
     @Property(float, notify=statusChanged)
     def progress(self):
+        """Share of the GIF the keyboard has confirmed, or -1 when nothing is being sent."""
         return self._progress
+
+    @Property(str, notify=statusChanged)
+    def sendLeft(self):
+        """Time left, from how fast the keyboard has taken the GIF so far."""
+        past = time.monotonic() - self._sending_since
+        if self._progress < .03 or past < 2:
+            return ""
+        left = past / self._progress * (1 - self._progress)
+        return ("Almost done" if left < 5 else f"About {5 * round(left / 5)} s left" if left < 90 else f"About {round(left / 60)} min left")
 
     # ---- settings ----
     @Property("QVariantMap", notify=changed)

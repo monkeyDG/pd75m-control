@@ -70,8 +70,8 @@ To remove it, turn that switch off, quit the app and delete the folder.
 - **Lighting**: click or drag across keys, then choose an effect and a color. Double-click selects all keys with the same look. "My mix" is drawn by the PC, so it needs the cable and the running app. "Built-in effects" are saved on the keyboard and run without the app.
 - **Keys**: click a key (Ctrl+click for several), then type to find what it should do: another key, a shortcut, a media command, a mouse button, or off. Drag one key onto another to swap them, or hold Ctrl to copy.
 - **On both**: right-click for more, Ctrl+C and Ctrl+V to copy from one key to others, Ctrl+Z and Ctrl+Y to undo and redo.
-- **Screen**: drop in a GIF, crop it, set the speed, then "Put on keyboard". Cable only, 128x128 pixels, at most 255 frames. Longer GIFs are thinned out.
-- **Games**: short effects over your lighting while Apex Legends is in front, started by the ability keys you choose: a blue wave for the ultimate, a cyan ring for the tactical, the number row for healing. The app recognizes the game by its window title and looks only at those keys. It never opens, reads or changes the game. An optional test listens to Apex's official LiveAPI, which game servers have to allow. EA has not said anything about tools like this that we could find, so decide for yourself.
+- **Screen**: drop in a GIF, crop it, set the speed, then "Send to keyboard". Cable only, 128x128 pixels, at most 255 frames. Longer GIFs are thinned out.
+- **Games**: short effects over your lighting while Apex Legends is in front, started by the ability keys you choose: a blue wave for the ultimate, a cyan ring for the tactical, a cyan ripple for healing. The app recognizes the game by its window title and looks only at those keys. It never opens, reads or changes the game. An optional test listens to Apex's official LiveAPI, which game servers have to allow. EA has not said anything about tools like this that we could find, so decide for yourself.
 - **Settings**: what to show on 2.4G, turning the lights off when the PC is locked or idle, backup and restore.
 
 Good to know before the first start:

@@ -19,7 +19,7 @@ from pd75m.layout import KEYS
 KEY = {actions.key_name(k.hid): k.hid for k in KEYS}
 W_, A_, Q_, E_ = (KEY[n] for n in "WAQE")
 INS, DEL, CAPS_, ESC, FN = KEY["Insert"], KEY["Delete"], KEY["Caps"], KEY["Esc"], A.FN
-SHIFT_L, SHIFT_R, CTRL = 0xE1, 0xE5, 0xE0
+SHIFT_L, SHIFT_R, ALT_L, WIN_L = 0xE1, 0xE5, 0xE2, 0xE3
 OFF, MUTE = {"type": "off"}, {"type": "media", "code": 0xE2}
 NONE, CONTROL = Qt.NoModifier, Qt.ControlModifier
 
@@ -149,9 +149,9 @@ def test_a_copy_is_independent(b):
 def test_copy_and_paste_explain_themselves(b):
     b.pasteKeys("light", [Q_])
     b.copyKeys("light", [W_, Q_])
-    b.copyKeys("base", [SHIFT_L])
+    b.copyKeys("base", [FN])
     b.copyKeys("fn", [Q_])
-    assert b.said == ["Nothing copied yet", "Those keys differ. Select one to copy.", "Shift: nothing to copy", "Q: nothing to copy"] and not b.clipKind
+    assert b.said == ["Nothing copied yet", "Those keys differ. Select one to copy.", "Fn: nothing to copy", "Q: nothing to copy"] and not b.clipKind
     b.copyKeys("light", [W_, A_])
     b.pasteKeys("base", [Q_])
     assert b.said[-2:] == ["Copied lighting of 2 keys", "Copied lighting goes on the Lighting page"]
@@ -175,8 +175,8 @@ def test_swap_and_drop(b):
     b.dropKey("base", ESC, CAPS_, True)
     assert base(b) == {CAPS_: key(ESC)}
     saves = b.service.saves
-    b.dropKey("base", CTRL, Q_, False), b.dropKey("base", Q_, CTRL, False), b.dropKey("fn", Q_, E_, False), b.dropKey("fn", Q_, E_, True)
-    assert b.service.saves == saves and b.said[-4:] == ["Ctrl cannot move to another key"] * 2 + ["Fn + Q is not changed yet"] * 2
+    b.dropKey("base", FN, Q_, False), b.dropKey("base", Q_, FN, False), b.dropKey("fn", Q_, E_, False), b.dropKey("fn", Q_, E_, True)
+    assert b.service.saves == saves and b.said[-4:] == ["Fn cannot move to another key"] * 2 + ["Fn + Q is not changed yet"] * 2
     b.setActions("fn", [Q_], MUTE, False)
     b.dropKey("fn", Q_, E_, False)
     assert base(b, "fn") == {E_: MUTE}
@@ -424,3 +424,39 @@ def test_colors_in_use_are_offered(win, b):
     assert len(mine) == 1 and len(win.items("Swatch")) == 9, "colors that are presets already are not repeated"
     win.click(mine[0])
     assert lights(b)[str(E_)]["color"] == [0x12, 0x34, 0x56]
+
+
+def test_win_and_alt_can_trade_places(b):
+    b.dropKey("base", WIN_L, ALT_L, False)
+    assert b.said[-1] == "Swapped Win and Alt" and b.service.saves == 1 and not b.lost["text"]
+    table = P.key_table(actions.records(b.cfg, "base"))
+    at = lambda hid: table[4 * next(k.index for k in KEYS if k.hid == hid):][:4]
+    assert at(WIN_L) == b"\x02\x04\0\0" and at(ALT_L) == b"\x02\x08\0\0"      # a modifier mask without a key, as the vendor stores it
+    for link in ("wired", "wireless"):
+        for _, steps in service.stored_jobs(b.cfg, link).values():
+            guard.check(steps)
+    b.dropKey("base", WIN_L, ALT_L, False)
+    assert not b.cfg["actions"]["base"]                                     # swapping back leaves the factory table
+
+
+def test_sending_a_gif_shows_real_progress_and_ends(b, monkeypatch):
+    clock, seen = [100.0], []
+    monkeypatch.setattr(A.time, "monotonic", lambda: clock[0])
+    b.service.upload = lambda image, done: seen.append(done)
+    b._frames, b._delays = [object()], [100]
+    monkeypatch.setattr(A.screen, "build", lambda *a: b"")
+    told = []
+    b.statusChanged.connect(lambda: told.append(b.progress))
+    b.uploadGif()
+    assert told == [0.0] and b.sendLeft == ""
+    b._on_status({"progress": .01})
+    clock[0] += 20
+    b._on_status({"progress": .25})
+    assert b.sendLeft == "About 60 s left"
+    clock[0] += 58
+    b._on_status({"progress": .98})
+    assert b.sendLeft == "Almost done"
+    b._on_uploaded(None)
+    assert told[-1] == -1.0 and b.sendLeft == "" and b.gif["note"].startswith("Sent")     # the page leaves "Sending" by itself
+    b.uploadGif(), b._on_uploaded("cable pulled")
+    assert told[-1] == -1.0 and b.gif["note"] == "Sending stopped: cable pulled"

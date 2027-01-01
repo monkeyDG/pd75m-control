@@ -36,11 +36,26 @@ ColumnLayout {
                 Timer { id: pace; interval: 180; property real v: 1; function queue(x) { v = x; restart() } onTriggered: app.setScreen("speed", v) }
             }
             Btn {
-                Layout.topMargin: 24; Layout.fillWidth: true; visible: app.gif.ready
-                kind: "primary"; text: page.busy ? "Uploading " + Math.round(app.progress * 100) + "%" : "Put on keyboard"
-                enabled: app.wired && !page.busy; onClicked: app.uploadGif()
+                Layout.topMargin: 24; Layout.fillWidth: true; visible: app.gif.ready && !page.busy
+                kind: "primary"; text: "Send to keyboard"
+                enabled: app.wired; onClicked: app.uploadGif()
             }
-            Txt { Layout.fillWidth: true; Layout.topMargin: 8; kind: "caption"; wrapMode: Text.WordWrap; visible: text; text: app.gif.note ? app.gif.note : app.gif.ready && !app.wired ? "Connect the cable to upload" : "" }
+            ColumnLayout {      // as tall as the button it replaces
+                visible: page.busy
+                Layout.topMargin: 24; Layout.fillWidth: true; Layout.preferredHeight: Theme.control
+                spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    Txt { text: app.progress > 0 ? "Sending " + Math.floor(app.progress * 100) + "%" : "Getting ready"; Layout.fillWidth: true }
+                    Txt { text: app.sendLeft; muted: true }
+                }
+                Rectangle {
+                    Layout.fillWidth: true; Layout.preferredHeight: 4; radius: 2; color: Theme.border
+                    Accessible.role: Accessible.ProgressBar; Accessible.name: "Sending to keyboard"
+                    Rectangle { width: parent.width * Math.max(0, app.progress); height: 4; radius: 2; color: Theme.accent }
+                }
+            }
+            Txt { Layout.fillWidth: true; Layout.topMargin: 8; kind: "caption"; wrapMode: Text.WordWrap; visible: text; text: page.busy ? "Keep the cable in until it is done." : app.gif.note ? app.gif.note : app.gif.ready && !app.wired ? "Connect the cable to send" : "" }
         }
         Item { Layout.fillWidth: true }
     }

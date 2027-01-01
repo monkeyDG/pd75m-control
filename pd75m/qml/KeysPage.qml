@@ -62,6 +62,7 @@ ColumnLayout {
         RowLayout {
             Layout.preferredHeight: 24; Layout.maximumHeight: 24
             spacing: 16
+            Btn { kind: "link"; text: "\u2190  Back"; onClicked: board.select([]) }
             Txt { kind: "headline"; text: (board.keyLayer === "fn" ? "Fn + " : "") + (page.several ? board.picked.length + " keys" : app.keyName(page.hid)) }
             Txt { muted: true; visible: !!page.current; text: "\u2192  " + page.current }
             Btn { kind: "link"; text: "Reset"; visible: page.current !== undefined; onClicked: app.resetKeys(board.keyLayer, board.picked) }
@@ -92,7 +93,7 @@ ColumnLayout {
                 }
             }
         }
-        Check { id: swap; visible: !page.several && board.keyLayer === "base" && page.hid <= 0xA4; text: "Swap with the key I choose"; checked: true }
+        Check { id: swap; visible: !page.several && board.keyLayer === "base" && page.hid !== 0xAF; text: "Swap with the key I choose"; checked: true }
     }
     Txt {
         visible: app.lost.text.length > 0
